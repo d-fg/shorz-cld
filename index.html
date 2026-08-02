@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Offline Dino Game</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: #f7f7f7;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: -apple-system, "Segoe UI", Arial, sans-serif;
+    flex-direction: column;
+  }
+  #wrap {
+    text-align: center;
+  }
+  canvas {
+    border: 1px solid #ccc;
+    background: #fff;
+    image-rendering: pixelated;
+  }
+  #hint {
+    margin-top: 8px;
+    color: #777;
+    font-size: 14px;
+  }
+  #score {
+    position: relative;
+    font-size: 14px;
+    color: #535353;
+    margin-bottom: 4px;
+    text-align: right;
+    width: 600px;
+    font-family: monospace;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="score">HI 00000  00000</div>
+  <canvas id="game" width="600" height="150"></canvas>
+  <div id="hint">Press SPACE or ↑ to jump &middot; ↓ to duck &middot; SPACE to restart after Game Over</div>
+</div>
+
+<script>
+(function () {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const GROUND_Y = 130;
+
+  const scoreEl = document.getElementById('score');
+
+  // ---- Dino ----
+  const dino = {
+    x: 30,
+    y: GROUND_Y - 40,
+    w: 30,
+    h: 40,
+    duckH: 22,
+    vy: 0,
+    gravity: 0.6,
+    jumpV: -11,
+    grounded: true,
+    ducking: false,
+  };
+
+  // ---- Game state ----
+  let obstacles = [];
+  let clouds = [];
+  let speed = 6;
+  let baseSpeed = 6;
+  let score = 0;
+  let hiScore = Number(localStorage.getItem('dinoHiScore') || 0);
+  let frame = 0;
+  let gameOver = false;
+  let started = false;
+  let groundOffset = 0;
+
+  function reset() {
+    obstacles = [];
+    clouds = [];
+    speed = baseSpeed;
+    score = 0;
+    frame = 0;
+    gameOver = false;
+    started = true;
+    dino.y = GROUND_Y - dino.h;
+    dino.vy = 0;
+    dino.grounded = true;
+    dino.ducking = false;
+  }
+
+  function spawnObstacle() {
+    const type = Math.random();
+    if (type < 0.65) {
+      // cactus (1-3 segments)
+      const segs = 1 + Math.floor(Math.random() * 3);
+      const w = 12 * segs;
+      obstacles.push({ type: 'cactus', x: W, y: GROUND_Y - 35, w: w, h: 35 });
+    } else {
+      // flying pterodactyl
+      const levels = [GROUND_Y - 35, GROUND_Y - 55, GROUND_Y - 75];
+      const y = levels[Math.floor(Math.random() * levels.length)];
+      obstacles.push({ type: 'bird', x: W, y: y, w: 34, h: 24, wing: 0 });
+    }
+  }
+
+  function spawnCloud() {
+    clouds.push({ x: W, y: 20 + Math.random() * 40, w: 46 });
+  }
+
+  let nextObstacleGap = 60;
+
+  function update() {
+    frame++;
+
+    // difficulty ramp
+    speed = baseSpeed + Math.min(score / 100, 6);
+
+    // dino physics
+    if (!dino.grounded) {
+      dino.vy += dino.gravity;
+      dino.y += dino.vy;
+      if (dino.y >= GROUND_Y - dino.h) {
+        dino.y = GROUND_Y - dino.h;
+        dino.vy = 0;
+        dino.grounded = true;
+      }
+    }
+
+    // obstacles
+    nextObstacleGap--;
+    if (nextObstacleGap <= 0) {
+      spawnObstacle();
+      nextObstacleGap = 50 + Math.random() * 60 - Math.min(score / 15, 40);
+      if (nextObstacleGap < 35) nextObstacleGap = 35;
+    }
+    obstacles.forEach(o => {
+      o.x -= speed;
+      if (o.type === 'bird') {
+        o.wing += 0.2;
+      }
+    });
+    obstacles = obstacles.filter(o => o.x + o.w > 0);
+
+    // clouds
+    if (frame % 90 === 0) spawnCloud();
+    clouds.forEach(c => c.x -= speed * 0.3);
+    clouds = clouds.filter(c => c.x + c.w > 0);
+
+    // ground scroll
+    groundOffset -= speed;
+    if (groundOffset <= -20) groundOffset = 0;
+
+    // collisions
+    const dh = dino.ducking ? dino.duckH : dino.h;
+    const dy = dino.ducking ? GROUND_Y - dino.duckH : dino.y;
+    const dBox = { x: dino.x + 4, y: dy + 4, w: dino.w - 8, h: dh - 6 };
+
+    for (const o of obstacles) {
+      const oBox = { x: o.x + 3, y: o.y + 3, w: o.w - 6, h: o.h - 6 };
+      if (
+        dBox.x < oBox.x + oBox.w &&
+        dBox.x + dBox.w > oBox.x &&
+        dBox.y < oBox.y + oBox.h &&
+        dBox.y + dBox.h > oBox.y
+      ) {
+        endGame();
+        break;
+      }
+    }
+
+    score += 0.15;
+  }
+
+  function endGame() {
+    gameOver = true;
+    if (Math.floor(score) > hiScore) {
+      hiScore = Math.floor(score);
+      localStorage.setItem('dinoHiScore', hiScore);
+    }
+  }
+
+  // ---- Drawing ----
+  function drawGround() {
+    ctx.strokeStyle = '#535353';
+    ctx.beginPath();
+    ctx.moveTo(0, GROUND_Y);
+    ctx.lineTo(W, GROUND_Y);
+    ctx.stroke();
+    ctx.fillStyle = '#535353';
+    for (let x = groundOffset; x < W; x += 20) {
+      ctx.fillRect(x, GROUND_Y + 4, 10, 2);
+    }
+  }
+
+  function drawDino() {
+    ctx.fillStyle = '#535353';
+    if (dino.ducking && dino.grounded) {
+      ctx.fillRect(dino.x - 4, GROUND_Y - dino.duckH, dino.w + 10, dino.duckH);
+      // head
+      ctx.fillRect(dino.x + dino.w - 2, GROUND_Y - dino.duckH - 4, 12, 8);
+    } else {
+      // body
+      ctx.fillRect(dino.x, dino.y, dino.w - 6, dino.h);
+      // head
+      ctx.fillRect(dino.x + dino.w - 12, dino.y - 4, 16, 16);
+      // legs (simple run animation)
+      const legFrame = Math.floor(frame / 6) % 2;
+      if (dino.grounded) {
+        if (legFrame === 0) {
+          ctx.fillRect(dino.x + 4, dino.y + dino.h, 6, 6);
+        } else {
+          ctx.fillRect(dino.x + 16, dino.y + dino.h, 6, 6);
+        }
+      } else {
+        ctx.fillRect(dino.x + 4, dino.y + dino.h, 6, 6);
+        ctx.fillRect(dino.x + 16, dino.y + dino.h, 6, 6);
+      }
+      // eye
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(dino.x + dino.w - 5, dino.y - 1, 3, 3);
+    }
+  }
+
+  function drawObstacles() {
+    obstacles.forEach(o => {
+      if (o.type === 'cactus') {
+        ctx.fillStyle = '#535353';
+        ctx.fillRect(o.x, o.y, o.w, o.h);
+        for (let i = 0; i < o.w / 12; i++) {
+          ctx.fillRect(o.x + i * 12 + 3, o.y - 6, 6, 10);
+        }
+      } else {
+        ctx.fillStyle = '#535353';
+        const wingUp = Math.sin(o.wing) > 0;
+        ctx.fillRect(o.x + 6, o.y + 8, 22, 8);
+        ctx.beginPath();
+        if (wingUp) {
+          ctx.moveTo(o.x + 12, o.y + 8);
+          ctx.lineTo(o.x + 2, o.y - 4);
+          ctx.lineTo(o.x + 18, o.y + 6);
+        } else {
+          ctx.moveTo(o.x + 12, o.y + 12);
+          ctx.lineTo(o.x + 2, o.y + 22);
+          ctx.lineTo(o.x + 18, o.y + 14);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+    });
+  }
+
+  function drawClouds() {
+    ctx.fillStyle = '#ddd';
+    clouds.forEach(c => {
+      ctx.fillRect(c.x, c.y, c.w, 4);
+      ctx.fillRect(c.x + 8, c.y - 4, c.w - 20, 4);
+    });
+  }
+
+  function drawScoreOverlay() {
+    const s = String(Math.floor(score)).padStart(5, '0');
+    const h = String(hiScore).padStart(5, '0');
+    scoreEl.textContent = 'HI ' + h + '   ' + s;
+  }
+
+  function drawGameOver() {
+    ctx.fillStyle = '#535353';
+    ctx.font = 'bold 20px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('GAME OVER', W / 2, H / 2 - 10);
+    ctx.font = '14px monospace';
+    ctx.fillText('Press SPACE to restart', W / 2, H / 2 + 14);
+  }
+
+  function drawStart() {
+    ctx.fillStyle = '#535353';
+    ctx.font = 'bold 18px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('Press SPACE or ↑ to start', W / 2, H / 2);
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, W, H);
+    drawClouds();
+    drawGround();
+    drawDino();
+    drawObstacles();
+    drawScoreOverlay();
+    if (!started) drawStart();
+    if (gameOver) drawGameOver();
+  }
+
+  function loop() {
+    if (started && !gameOver) update();
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  function jump() {
+    if (!started) { reset(); return; }
+    if (gameOver) { reset(); return; }
+    if (dino.grounded && !dino.ducking) {
+      dino.vy = dino.jumpV;
+      dino.grounded = false;
+    }
+  }
+
+  function setDuck(on) {
+    dino.ducking = on;
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' || e.code === 'ArrowUp') {
+      e.preventDefault();
+      jump();
+    } else if (e.code === 'ArrowDown') {
+      e.preventDefault();
+      setDuck(true);
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'ArrowDown') {
+      setDuck(false);
+    }
+  });
+
+  canvas.addEventListener('mousedown', jump);
+  canvas.addEventListener('touchstart', (e) => { e.preventDefault(); jump(); });
+
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
